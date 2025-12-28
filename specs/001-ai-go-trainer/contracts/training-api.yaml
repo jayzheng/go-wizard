@@ -1,0 +1,887 @@
+openapi: 3.0.3
+info:
+  title: GoWizard Training API
+  description: |
+    Training API service for AI Go model training and visualization. Provides endpoints for:
+    - Starting and monitoring training sessions
+    - Capturing and retrieving training snapshots
+    - AI inference for gameplay
+    - Training metrics and visualization data
+  version: 1.0.0
+  contact:
+    name: GoWizard Training API Support
+
+servers:
+  - url: http://localhost:8001/api/v1
+    description: Local development server
+  - url: https://training.gowizard.dev/v1
+    description: Production server
+
+tags:
+  - name: training
+    description: Training session management
+  - name: snapshots
+    description: Model snapshot operations
+  - name: inference
+    description: AI move generation
+  - name: visualization
+    description: Training visualization data
+
+paths:
+  /training/sessions:
+    get:
+      tags: [training]
+      summary: List training sessions
+      description: Get all training sessions with optional filtering
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [running, paused, completed, failed]
+          description: Filter by session status
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of training sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TrainingSessionSummary'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+    post:
+      tags: [training]
+      summary: Start new training session
+      description: Begin a new AI training session with specified configuration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTrainingRequest'
+      responses:
+        '201':
+          description: Training session started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Another training session already running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /training/sessions/{session_id}:
+    get:
+      tags: [training]
+      summary: Get training session details
+      description: Retrieve full details of a training session including current metrics
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 507f1f77bcf86cd799439020
+      responses:
+        '200':
+          description: Training session details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [training]
+      summary: Stop and delete training session
+      description: Stop training and optionally delete all associated snapshots
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: delete_snapshots
+          in: query
+          schema:
+            type: boolean
+            default: false
+          description: Whether to delete associated model snapshots
+      responses:
+        '204':
+          description: Training session stopped and deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /training/sessions/{session_id}/pause:
+    post:
+      tags: [training]
+      summary: Pause training session
+      description: Pause an active training session (can be resumed later)
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Training paused
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '400':
+          description: Cannot pause (session not running)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /training/sessions/{session_id}/resume:
+    post:
+      tags: [training]
+      summary: Resume training session
+      description: Resume a paused training session
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Training resumed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSession'
+        '400':
+          description: Cannot resume (session not paused)
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /training/sessions/{session_id}/metrics:
+    get:
+      tags: [training]
+      summary: Get training metrics history
+      description: Retrieve time-series metrics for visualization (loss, win rate, ELO)
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: metric_type
+          in: query
+          schema:
+            type: string
+            enum: [policy_loss, value_loss, win_rate, elo, all]
+            default: all
+        - name: from_game
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+          description: Start from game number
+        - name: to_game
+          in: query
+          schema:
+            type: integer
+          description: End at game number
+      responses:
+        '200':
+          description: Training metrics data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  session_id:
+                    type: string
+                  metrics:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MetricsDataPoint'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /snapshots:
+    get:
+      tags: [snapshots]
+      summary: List all training snapshots
+      description: Get all available model snapshots across all sessions
+      parameters:
+        - name: session_id
+          in: query
+          schema:
+            type: string
+          description: Filter by training session
+        - name: is_playable
+          in: query
+          schema:
+            type: boolean
+          description: Filter playable snapshots only
+        - name: min_games
+          in: query
+          schema:
+            type: integer
+          description: Minimum games played
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: List of snapshots
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshots:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SnapshotSummary'
+                  total:
+                    type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+
+  /snapshots/{snapshot_id}:
+    get:
+      tags: [snapshots]
+      summary: Get snapshot details
+      description: Retrieve full details of a specific training snapshot
+      parameters:
+        - name: snapshot_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 507f1f77bcf86cd799439025
+      responses:
+        '200':
+          description: Snapshot details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrainingSnapshot'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /snapshots/{snapshot_id}/weights:
+    get:
+      tags: [snapshots]
+      summary: Get weight visualization data
+      description: Retrieve neural network weight distributions for visualization
+      parameters:
+        - name: snapshot_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: layer
+          in: query
+          schema:
+            type: string
+          description: Specific layer name (e.g., "conv_block_3")
+          example: conv_block_3
+      responses:
+        '200':
+          description: Weight visualization data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshot_id:
+                    type: string
+                  layers:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LayerWeights'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /snapshots/compare:
+    post:
+      tags: [snapshots]
+      summary: Compare two snapshots
+      description: Get weight differences and performance comparison between two snapshots
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [snapshot_id_1, snapshot_id_2]
+              properties:
+                snapshot_id_1:
+                  type: string
+                  example: 507f1f77bcf86cd799439025
+                snapshot_id_2:
+                  type: string
+                  example: 507f1f77bcf86cd799439030
+      responses:
+        '200':
+          description: Snapshot comparison data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SnapshotComparison'
+        '400':
+          description: Invalid snapshot IDs
+        '404':
+          description: One or both snapshots not found
+
+  /inference:
+    post:
+      tags: [inference]
+      summary: Request AI move
+      description: Get AI move suggestion for a given board position
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InferenceRequest'
+      responses:
+        '200':
+          description: AI move generated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InferenceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Snapshot not found or not playable
+        '503':
+          description: Inference service unavailable (e.g., model loading)
+
+  /inference/batch:
+    post:
+      tags: [inference]
+      summary: Batch inference
+      description: Get AI moves for multiple positions (used during training)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [positions, snapshot_id]
+              properties:
+                positions:
+                  type: array
+                  items:
+                    $ref: '#/components/schemas/BoardPosition'
+                  maxItems: 100
+                snapshot_id:
+                  type: string
+      responses:
+        '200':
+          description: Batch inference results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InferenceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /visualization/heatmap/{snapshot_id}:
+    get:
+      tags: [visualization]
+      summary: Get weight heatmap data
+      description: Generate heatmap visualization data for a specific layer
+      parameters:
+        - name: snapshot_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: layer_name
+          in: query
+          required: true
+          schema:
+            type: string
+          example: policy_head
+      responses:
+        '200':
+          description: Heatmap data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  snapshot_id:
+                    type: string
+                  layer_name:
+                    type: string
+                  dimensions:
+                    type: object
+                    properties:
+                      height:
+                        type: integer
+                      width:
+                        type: integer
+                  heatmap_data:
+                    type: array
+                    description: 2D array of weight values normalized to [0, 1]
+                    items:
+                      type: array
+                      items:
+                        type: number
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      description: Check training service health and GPU availability
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  gpu_available:
+                    type: boolean
+                  active_sessions:
+                    type: integer
+                  timestamp:
+                    type: string
+                    format: date-time
+
+components:
+  schemas:
+    CreateTrainingRequest:
+      type: object
+      required: [session_name, config]
+      properties:
+        session_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: "19x19 Training Run 1"
+        config:
+          $ref: '#/components/schemas/TrainingConfig'
+
+    TrainingConfig:
+      type: object
+      required: [board_size]
+      properties:
+        board_size:
+          type: integer
+          enum: [9, 13, 19]
+          example: 19
+        num_residual_blocks:
+          type: integer
+          minimum: 5
+          maximum: 40
+          default: 10
+        learning_rate:
+          type: number
+          minimum: 0.00001
+          maximum: 0.1
+          default: 0.001
+        batch_size:
+          type: integer
+          minimum: 32
+          maximum: 1024
+          default: 256
+        optimizer:
+          type: string
+          enum: [adam, sgd]
+          default: adam
+        policy_loss_weight:
+          type: number
+          default: 1.0
+        value_loss_weight:
+          type: number
+          default: 1.0
+        l2_regularization:
+          type: number
+          default: 0.0001
+        snapshot_interval:
+          type: integer
+          minimum: 100
+          default: 5000
+          description: Games between snapshots
+
+    TrainingSession:
+      type: object
+      properties:
+        session_id:
+          type: string
+        session_name:
+          type: string
+        user_id:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum: [running, paused, completed, failed]
+        config:
+          $ref: '#/components/schemas/TrainingConfig'
+        metrics:
+          $ref: '#/components/schemas/TrainingMetrics'
+        total_games_played:
+          type: integer
+        snapshot_interval:
+          type: integer
+        error_message:
+          type: string
+          nullable: true
+
+    TrainingSessionSummary:
+      type: object
+      properties:
+        session_id:
+          type: string
+        session_name:
+          type: string
+        status:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        total_games_played:
+          type: integer
+        current_elo:
+          type: integer
+        snapshot_count:
+          type: integer
+
+    TrainingMetrics:
+      type: object
+      properties:
+        current_elo:
+          type: integer
+          example: 1250
+        win_rate:
+          type: number
+          example: 0.55
+        avg_policy_loss:
+          type: number
+          example: 2.10
+        avg_value_loss:
+          type: number
+          example: 0.48
+        games_per_hour:
+          type: number
+          example: 125.5
+
+    MetricsDataPoint:
+      type: object
+      properties:
+        game_number:
+          type: integer
+        timestamp:
+          type: string
+          format: date-time
+        policy_loss:
+          type: number
+          nullable: true
+        value_loss:
+          type: number
+          nullable: true
+        win_rate:
+          type: number
+          nullable: true
+        elo:
+          type: integer
+          nullable: true
+
+    TrainingSnapshot:
+      type: object
+      properties:
+        snapshot_id:
+          type: string
+        training_session_id:
+          type: string
+        snapshot_name:
+          type: string
+        games_played:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        model_file_path:
+          type: string
+        model_size_bytes:
+          type: integer
+        metrics:
+          $ref: '#/components/schemas/SnapshotMetrics'
+        is_playable:
+          type: boolean
+        notes:
+          type: string
+          nullable: true
+
+    SnapshotSummary:
+      type: object
+      properties:
+        snapshot_id:
+          type: string
+        snapshot_name:
+          type: string
+        games_played:
+          type: integer
+        elo_rating:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        is_playable:
+          type: boolean
+
+    SnapshotMetrics:
+      type: object
+      properties:
+        elo_rating:
+          type: integer
+        win_rate_vs_previous:
+          type: number
+        policy_loss:
+          type: number
+        value_loss:
+          type: number
+        avg_move_time_ms:
+          type: integer
+        test_game_results:
+          type: object
+          properties:
+            wins:
+              type: integer
+            losses:
+              type: integer
+            draws:
+              type: integer
+
+    LayerWeights:
+      type: object
+      properties:
+        layer_name:
+          type: string
+          example: conv_block_3
+        layer_type:
+          type: string
+          example: Conv2D
+        shape:
+          type: array
+          items:
+            type: integer
+          example: [64, 64, 3, 3]
+        statistics:
+          type: object
+          properties:
+            mean:
+              type: number
+            std:
+              type: number
+            min:
+              type: number
+            max:
+              type: number
+        sample_weights:
+          type: array
+          description: Sampled weights for visualization (max 1000 values)
+          items:
+            type: number
+
+    SnapshotComparison:
+      type: object
+      properties:
+        snapshot_1:
+          $ref: '#/components/schemas/SnapshotSummary'
+        snapshot_2:
+          $ref: '#/components/schemas/SnapshotSummary'
+        metrics_comparison:
+          type: object
+          properties:
+            elo_diff:
+              type: integer
+              example: 150
+            win_rate_diff:
+              type: number
+              example: 0.10
+            loss_diff:
+              type: number
+              example: -0.25
+        weight_differences:
+          type: array
+          items:
+            type: object
+            properties:
+              layer_name:
+                type: string
+              l2_distance:
+                type: number
+                description: L2 norm of weight difference
+              percent_changed:
+                type: number
+                description: Percentage of weights changed significantly
+
+    BoardPosition:
+      type: object
+      required: [board_size, stones, turn]
+      properties:
+        board_size:
+          type: integer
+          enum: [9, 13, 19]
+        stones:
+          type: array
+          description: List of stones on board
+          items:
+            type: object
+            properties:
+              row:
+                type: integer
+              col:
+                type: integer
+              color:
+                type: string
+                enum: [black, white]
+        turn:
+          type: string
+          enum: [black, white]
+        ko_point:
+          type: object
+          nullable: true
+          properties:
+            row:
+              type: integer
+            col:
+              type: integer
+
+    InferenceRequest:
+      type: object
+      required: [snapshot_id, position]
+      properties:
+        snapshot_id:
+          type: string
+          example: 507f1f77bcf86cd799439025
+        position:
+          $ref: '#/components/schemas/BoardPosition'
+        temperature:
+          type: number
+          minimum: 0.1
+          maximum: 2.0
+          default: 1.0
+          description: Sampling temperature (higher = more random)
+
+    InferenceResponse:
+      type: object
+      properties:
+        suggested_move:
+          type: object
+          nullable: true
+          properties:
+            row:
+              type: integer
+            col:
+              type: integer
+        is_pass:
+          type: boolean
+        policy_distribution:
+          type: array
+          description: Top 10 moves with probabilities
+          items:
+            type: object
+            properties:
+              move:
+                type: object
+                properties:
+                  row:
+                    type: integer
+                  col:
+                    type: integer
+              probability:
+                type: number
+                example: 0.23
+        position_value:
+          type: number
+          minimum: -1
+          maximum: 1
+          description: Estimated position value (-1 = loss, 1 = win)
+        inference_time_ms:
+          type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        detail:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

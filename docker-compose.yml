@@ -1,0 +1,102 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:6.0
+    container_name: gowizard-mongodb
+    ports:
+      - "27017:27017"
+    environment:
+      - MONGO_INITDB_DATABASE=gowizard
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - gowizard-network
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/gowizard --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  game-api:
+    build:
+      context: ./services/game-api
+      dockerfile: Dockerfile
+    container_name: gowizard-game-api
+    ports:
+      - "8000:8000"
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - MONGODB_DB_NAME=gowizard
+      - TRAINING_SERVICE_URL=http://training-service:8001
+    env_file:
+      - ./services/game-api/.env
+    volumes:
+      - ./services/game-api:/app
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - gowizard-network
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8000 --reload
+
+  training-service:
+    build:
+      context: ./services/training
+      dockerfile: Dockerfile
+    container_name: gowizard-training
+    ports:
+      - "8001:8001"
+    environment:
+      - MONGODB_URL=mongodb://mongodb:27017
+      - MONGODB_DB_NAME=gowizard
+      - MODEL_STORAGE_PATH=/app/models
+    env_file:
+      - ./services/training/.env
+    volumes:
+      - ./services/training:/app
+      - training_models:/app/models
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - gowizard-network
+    command: uvicorn src.main:app --host 0.0.0.0 --port 8001 --reload
+    # Uncomment for GPU support:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    container_name: gowizard-web
+    ports:
+      - "3000:3000"
+    environment:
+      - REACT_APP_GAME_API_URL=http://localhost:8000/api/v1
+      - REACT_APP_TRAINING_API_URL=http://localhost:8001/api/v1
+    volumes:
+      - ./web:/app
+      - /app/node_modules
+    depends_on:
+      - game-api
+      - training-service
+    networks:
+      - gowizard-network
+    command: npm run dev
+
+volumes:
+  mongodb_data:
+    driver: local
+  training_models:
+    driver: local
+
+networks:
+  gowizard-network:
+    driver: bridge

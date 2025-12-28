@@ -1,0 +1,910 @@
+openapi: 3.0.3
+info:
+  title: GoWizard Game API
+  description: |
+    Game API service for the AI Go Training Platform. Provides endpoints for:
+    - User authentication and management
+    - Go game creation and moves
+    - Game history and replay
+    - SGF file upload and parsing
+    - Cross-platform game synchronization
+  version: 1.0.0
+  contact:
+    name: GoWizard API Support
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development server
+  - url: https://api.gowizard.dev/v1
+    description: Production server
+
+tags:
+  - name: auth
+    description: Authentication and authorization
+  - name: games
+    description: Game creation, moves, and state management
+  - name: sgf
+    description: SGF file upload and parsing
+  - name: users
+    description: User profile management
+
+paths:
+  /auth/register:
+    post:
+      tags: [auth]
+      summary: Register new user
+      description: Create a new user account with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, username, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: alice@example.com
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+                  pattern: '^[a-zA-Z0-9_]+$'
+                  example: alice_go_player
+                password:
+                  type: string
+                  minLength: 8
+                  example: SecurePass123!
+      responses:
+        '201':
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id:
+                    type: string
+                    example: 507f191e810c19729de860ea
+                  email:
+                    type: string
+                    example: alice@example.com
+                  username:
+                    type: string
+                    example: alice_go_player
+                  access_token:
+                    type: string
+                    example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  token_type:
+                    type: string
+                    example: bearer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          description: Email or username already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: User login
+      description: Authenticate user and return JWT tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: alice@example.com
+                password:
+                  type: string
+                  example: SecurePass123!
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  refresh_token:
+                    type: string
+                  token_type:
+                    type: string
+                    example: bearer
+                  expires_in:
+                    type: integer
+                    example: 900
+                    description: Access token lifetime in seconds
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Refresh access token
+      description: Get new access token using refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: New access token issued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    type: string
+                    example: bearer
+                  expires_in:
+                    type: integer
+                    example: 900
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /games:
+    get:
+      tags: [games]
+      summary: List user's games
+      description: Get paginated list of games for authenticated user
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [in_progress, completed, abandoned]
+          description: Filter by game status
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+            minimum: 1
+            maximum: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+      responses:
+        '200':
+          description: List of games
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  games:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GameSummary'
+                  total:
+                    type: integer
+                    example: 150
+                  limit:
+                    type: integer
+                    example: 20
+                  offset:
+                    type: integer
+                    example: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [games]
+      summary: Create new game
+      description: Start a new Go game (human vs human or human vs AI)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGameRequest'
+      responses:
+        '201':
+          description: Game created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /games/{game_id}:
+    get:
+      tags: [games]
+      summary: Get game details
+      description: Retrieve full game state including move history
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 507f1f77bcf86cd799439011
+      responses:
+        '200':
+          description: Game details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [games]
+      summary: Delete game
+      description: Delete a game (only if user is owner)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '204':
+          description: Game deleted successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Forbidden - user does not own this game
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /games/{game_id}/moves:
+    post:
+      tags: [games]
+      summary: Make a move
+      description: Place a stone or pass in an active game
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [color]
+              properties:
+                color:
+                  type: string
+                  enum: [black, white]
+                  example: black
+                position:
+                  type: object
+                  nullable: true
+                  description: Null for pass move
+                  properties:
+                    row:
+                      type: integer
+                      minimum: 0
+                      maximum: 18
+                      example: 3
+                    col:
+                      type: integer
+                      minimum: 0
+                      maximum: 18
+                      example: 15
+                comment:
+                  type: string
+                  maxLength: 500
+                  example: "Testing joseki pattern"
+      responses:
+        '200':
+          description: Move accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  game:
+                    $ref: '#/components/schemas/Game'
+                  ai_response:
+                    $ref: '#/components/schemas/Move'
+                    nullable: true
+                    description: AI's response move (if opponent is AI)
+        '400':
+          description: Invalid move
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: "Invalid move"
+                detail: "Position (3, 15) is already occupied"
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /games/{game_id}/resign:
+    post:
+      tags: [games]
+      summary: Resign game
+      description: Resign and end the game
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Game resigned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Game'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /games/{game_id}/score:
+    post:
+      tags: [games]
+      summary: Score and end game
+      description: Calculate territory and complete the game
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: game_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Game scored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  game:
+                    $ref: '#/components/schemas/Game'
+                  score:
+                    type: object
+                    properties:
+                      black:
+                        type: number
+                        example: 185.5
+                      white:
+                        type: number
+                        example: 180.0
+                      komi:
+                        type: number
+                        example: 7.5
+                      winner:
+                        type: string
+                        enum: [black, white, draw]
+                        example: black
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sgf/upload:
+    post:
+      tags: [sgf]
+      summary: Upload SGF file
+      description: Upload and parse an SGF game file
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: SGF file (max 10MB)
+      responses:
+        '201':
+          description: SGF file uploaded and parsed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sgf_id:
+                    type: string
+                    example: 507f1f77bcf86cd799439015
+                  filename:
+                    type: string
+                    example: alphago_vs_lee_game4.sgf
+                  metadata:
+                    $ref: '#/components/schemas/SGFMetadata'
+                  game_id:
+                    type: string
+                    nullable: true
+                    description: Created game ID if user chooses to convert to game
+        '400':
+          description: Invalid SGF file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          description: File too large (max 10MB)
+
+  /sgf/{sgf_id}:
+    get:
+      tags: [sgf]
+      summary: Get SGF file details
+      description: Retrieve SGF metadata and content
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sgf_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SGF file details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sgf_id:
+                    type: string
+                  filename:
+                    type: string
+                  metadata:
+                    $ref: '#/components/schemas/SGFMetadata'
+                  sgf_content:
+                    type: string
+                    description: Raw SGF file content
+                  uploaded_at:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /sgf/{sgf_id}/convert:
+    post:
+      tags: [sgf]
+      summary: Convert SGF to game
+      description: Create a Game entity from SGF file for replay
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sgf_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '201':
+          description: Game created from SGF
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  game_id:
+                    type: string
+                  game:
+                    $ref: '#/components/schemas/Game'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /users/me:
+    get:
+      tags: [users]
+      summary: Get current user profile
+      description: Retrieve authenticated user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    patch:
+      tags: [users]
+      summary: Update user profile
+      description: Update user preferences and profile information
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 30
+                preferences:
+                  $ref: '#/components/schemas/UserPreferences'
+      responses:
+        '200':
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /health:
+    get:
+      tags: [system]
+      summary: Health check
+      description: Check API health status
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  timestamp:
+                    type: string
+                    format: date-time
+                  version:
+                    type: string
+                    example: 1.0.0
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      properties:
+        user_id:
+          type: string
+          example: 507f191e810c19729de860ea
+        email:
+          type: string
+          format: email
+        username:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        preferences:
+          $ref: '#/components/schemas/UserPreferences'
+
+    UserPreferences:
+      type: object
+      properties:
+        default_board_size:
+          type: integer
+          enum: [9, 13, 19]
+          default: 19
+        notation_style:
+          type: string
+          enum: [numeric, alphabetic]
+          default: numeric
+        show_coordinates:
+          type: boolean
+          default: true
+        sound_enabled:
+          type: boolean
+          default: true
+        theme:
+          type: string
+          enum: [light, dark]
+          default: light
+
+    CreateGameRequest:
+      type: object
+      required: [board_size, player_black, player_white]
+      properties:
+        board_size:
+          type: integer
+          enum: [9, 13, 19]
+          example: 19
+        player_black:
+          $ref: '#/components/schemas/PlayerInfo'
+        player_white:
+          $ref: '#/components/schemas/PlayerInfo'
+        title:
+          type: string
+          maxLength: 100
+          example: "Practice game"
+        is_public:
+          type: boolean
+          default: false
+
+    PlayerInfo:
+      type: object
+      required: [type, name]
+      properties:
+        type:
+          type: string
+          enum: [human, ai]
+          example: human
+        name:
+          type: string
+          example: Alice
+        ai_snapshot_id:
+          type: string
+          nullable: true
+          description: Required if type is 'ai'
+          example: 507f1f77bcf86cd799439012
+
+    Game:
+      type: object
+      properties:
+        game_id:
+          type: string
+        user_id:
+          type: string
+        game_type:
+          type: string
+          enum: [human_vs_human, human_vs_ai, ai_vs_ai]
+        board_size:
+          type: integer
+          enum: [9, 13, 19]
+        player_black:
+          $ref: '#/components/schemas/PlayerInfo'
+        player_white:
+          $ref: '#/components/schemas/PlayerInfo'
+        moves:
+          type: array
+          items:
+            $ref: '#/components/schemas/Move'
+        current_turn:
+          type: string
+          enum: [black, white]
+        game_status:
+          type: string
+          enum: [in_progress, completed, abandoned]
+        result:
+          $ref: '#/components/schemas/GameResult'
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        title:
+          type: string
+          nullable: true
+        tags:
+          type: array
+          items:
+            type: string
+        is_public:
+          type: boolean
+
+    GameSummary:
+      type: object
+      properties:
+        game_id:
+          type: string
+        title:
+          type: string
+          nullable: true
+        player_black:
+          type: string
+          description: Player name
+        player_white:
+          type: string
+          description: Player name
+        game_status:
+          type: string
+        result:
+          type: string
+          nullable: true
+          example: "Black wins by resignation"
+        created_at:
+          type: string
+          format: date-time
+        move_count:
+          type: integer
+          example: 180
+
+    Move:
+      type: object
+      properties:
+        move_number:
+          type: integer
+          example: 1
+        color:
+          type: string
+          enum: [black, white]
+        position:
+          type: object
+          nullable: true
+          properties:
+            row:
+              type: integer
+            col:
+              type: integer
+        captured_stones:
+          type: array
+          items:
+            type: object
+            properties:
+              row:
+                type: integer
+              col:
+                type: integer
+        timestamp:
+          type: string
+          format: date-time
+        comment:
+          type: string
+          nullable: true
+        is_pass:
+          type: boolean
+
+    GameResult:
+      type: object
+      properties:
+        winner:
+          type: string
+          enum: [black, white, draw]
+        method:
+          type: string
+          enum: [resignation, score, timeout, draw]
+        score:
+          type: object
+          nullable: true
+          properties:
+            black:
+              type: number
+            white:
+              type: number
+            komi:
+              type: number
+
+    SGFMetadata:
+      type: object
+      properties:
+        game_name:
+          type: string
+          nullable: true
+        player_black:
+          type: string
+          nullable: true
+        player_white:
+          type: string
+          nullable: true
+        black_rank:
+          type: string
+          nullable: true
+        white_rank:
+          type: string
+          nullable: true
+        result:
+          type: string
+          nullable: true
+        date:
+          type: string
+          nullable: true
+        event:
+          type: string
+          nullable: true
+        place:
+          type: string
+          nullable: true
+        komi:
+          type: string
+          nullable: true
+        board_size:
+          type: integer
+        ruleset:
+          type: string
+          nullable: true
+        total_moves:
+          type: integer
+        has_variations:
+          type: boolean
+        has_comments:
+          type: boolean
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          example: "Invalid request"
+        detail:
+          type: string
+          example: "Board size must be 9, 13, or 19"
+        timestamp:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Unauthorized:
+      description: Unauthorized - Invalid or missing authentication token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
