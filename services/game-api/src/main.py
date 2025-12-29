@@ -7,11 +7,13 @@ from contextlib import asynccontextmanager
 
 from .db.connection import DatabaseConnection
 from .api import auth
+from .middleware.error_handler import register_exception_handlers
+from .utils.logging import configure_logging, RequestIDMiddleware
 
 # Configure logging
-logging.basicConfig(
-    level=os.getenv("LOG_LEVEL", "INFO"),
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+configure_logging(
+    log_level=os.getenv("LOG_LEVEL", "INFO"),
+    structured=os.getenv("STRUCTURED_LOGGING", "false").lower() == "true"
 )
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,12 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan
 )
+
+# Register exception handlers
+register_exception_handlers(app)
+
+# Add middleware
+app.add_middleware(RequestIDMiddleware)
 
 # Configure CORS
 CORS_ORIGINS = os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
