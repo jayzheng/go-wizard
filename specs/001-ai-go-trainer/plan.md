@@ -6,6 +6,7 @@
 **Note**: This template is filled in by the `/speckit.plan` command. See `.specify/templates/commands/plan.md` for the execution workflow.
 
 ## Summary
+#a Test
 
 Build an educational AI Go training platform that records and visualizes neural network evolution during self-play training. The system enables users to play Go games (human vs human, human vs AI), replay games from SGF files, and observe AI learning progression through weight visualizations. Platform includes web (ReactJS) and Android (React Native) interfaces with feature parity, backed by microservices architecture using FastAPI and PyTorch for AI training.
 
